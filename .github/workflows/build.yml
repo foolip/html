@@ -12,8 +12,7 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: read
-      # For short-lived R2 upload credentials, see
-      # https://resources.whatwg.org/build/r2-credentials.sh.
+      # For the R2 credentials step.
       id-token: write
     steps:
     - uses: actions/checkout@v4
@@ -50,14 +49,15 @@ jobs:
         echo "Deploying Commit Snapshot and Review Drafts, if any..."
         rsync --archive --chmod=D755,F644 --compress --verbose \
               "$GITHUB_WORKSPACE/output/commit-snapshots" "$GITHUB_WORKSPACE/output/review-drafts" "deploy@$SERVER:/var/www/html.spec.whatwg.org"
-    # Also upload to the Cloudflare R2 bucket.
+    # Also upload to the Cloudflare R2 bucket, with short-lived credentials.
     # See https://github.com/whatwg/misc-server/issues/107.
+    - name: Get R2 credentials
+      if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      uses: whatwg/misc-server/cloudflare/credentials@main
     - name: Upload to R2
       if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       working-directory: output
       run: |
-        source <(curl --fail --silent --show-error https://resources.whatwg.org/build/r2-credentials.sh)
-        r2_credentials
         DEST="s3://whatwg-sites/html.spec.whatwg.org"
 
         # Like the first rsync above: with deletes, but not touching commit snapshots and review drafts.
