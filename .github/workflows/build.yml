@@ -12,8 +12,6 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: read
-      # For the R2 credentials step.
-      id-token: write
     steps:
     - uses: actions/checkout@v4
       with:
@@ -49,34 +47,33 @@ jobs:
         echo "Deploying Commit Snapshot and Review Drafts, if any..."
         rsync --archive --chmod=D755,F644 --compress --verbose \
               "$GITHUB_WORKSPACE/output/commit-snapshots" "$GITHUB_WORKSPACE/output/review-drafts" "deploy@$SERVER:/var/www/html.spec.whatwg.org"
-    # Also upload to the Cloudflare R2 bucket, with short-lived credentials.
-    # See https://github.com/whatwg/misc-server/issues/107.
+    # The built site, for the deploy job.
+    - uses: actions/upload-artifact@v7
+      if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      with:
+        name: site
+        path: output
+        include-hidden-files: true
+        retention-days: 1
+  # Uploads the site to the Cloudflare R2 bucket, with short-lived credentials
+  # from whatwg/sts, like the rsync above: with deletes, except for commit
+  # snapshots and review drafts, which are write-once. A job of its own, so that
+  # none of the build's tools run while the credentials exist. See
+  # https://github.com/whatwg/misc-server/issues/107.
+  deploy:
+    name: Deploy
+    needs: build
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      id-token: write
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: site
+        path: html.spec.whatwg.org
     - name: Get R2 credentials
-      if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       uses: whatwg/sts@main
-    - name: Upload to R2
-      if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      working-directory: output
-      run: |
-        DEST="s3://whatwg-sites/html.spec.whatwg.org"
-
-        # Like the first rsync above: with deletes, but not touching commit snapshots and review drafts.
-        echo "Uploading build output..."
-        aws s3 sync --delete . "$DEST/" --exclude "commit-snapshots/*" --exclude "review-drafts/*"
-
-        # Commit snapshots and review drafts are write-once in R2 (bucket lock), so upload each one only
-        # if it isn't there yet, e.g. when a deploy is re-run.
-        echo ""
-        echo "Uploading Commit Snapshot and Review Drafts, if any..."
-        for ENTRY in commit-snapshots/* review-drafts/*; do
-          [[ -e "$ENTRY" ]] || continue
-          KEY="$ENTRY"
-          [[ -d "$ENTRY" ]] && KEY="$ENTRY/"
-          if [[ -n "$(aws s3 ls "$DEST/$KEY" || true)" ]]; then
-            echo "$ENTRY is already in R2, skipping"
-          elif [[ -d "$ENTRY" ]]; then
-            aws s3 sync "$ENTRY/" "$DEST/$ENTRY/"
-          else
-            aws s3 cp "$ENTRY" "$DEST/$ENTRY"
-          fi
-        done
+    - run: |
+        curl --fail --silent --show-error --remote-name https://resources.whatwg.org/build/upload.sh
+        bash upload.sh --delete html.spec.whatwg.org
