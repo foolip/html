@@ -53,7 +53,7 @@ jobs:
     # See https://github.com/whatwg/misc-server/issues/107.
     - name: Get R2 credentials
       if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      uses: whatwg/misc-server/cloudflare/credentials@main
+      uses: whatwg/sts@main
     - name: Upload to R2
       if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       working-directory: output
